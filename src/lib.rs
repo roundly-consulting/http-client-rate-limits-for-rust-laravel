@@ -78,11 +78,19 @@ pub use store::{ATTEMPT_SCRIPT, PENALIZE_SCRIPT};
 pub use store::{CacheStore, DatabaseStore, InMemoryStore, RETENTION_MS, Store};
 pub use timespan::Timespan;
 
+// Hosts implement `Store` and `Deferrer` (`async_trait`), read `RateLimitError::retry_after()`
+// (`RetryAfter`) and call `Timespan::label()` (`Helpers`) without adding the toolkit or the enums
+// crate themselves.
+pub use enums_for_rust_laravel::Helpers;
+pub use package_toolkit_for_rust_laravel::async_trait;
+pub use package_toolkit_for_rust_laravel::retry_after::RetryAfter;
+
 /// The crate's API, as registered in the container: the manager, or a fake in tests.
 ///
 /// # Errors
 ///
-/// Fails when the provider isn't registered.
+/// [`NoApplication`](package_toolkit_for_rust_laravel::app::NoApplication) outside a running
+/// application (never a panic), or the container's error when the provider isn't registered.
 pub async fn rate_limits() -> laravel::Result<Inject<dyn RateLimitsApi>> {
-    laravel::resolve::<dyn RateLimitsApi>().await
+    package_toolkit_for_rust_laravel::app::resolve::<dyn RateLimitsApi>().await
 }

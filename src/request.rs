@@ -4,7 +4,6 @@ use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
-use laravel::context::Context;
 use laravel::http::client::{PendingRequest, Response, StreamedResponse};
 
 use crate::{Limit, RateLimit, RateLimitError, RateLimitsApi};
@@ -159,12 +158,7 @@ impl IntoFuture for RateLimitedRequest {
 }
 
 async fn resolve(limit: LimitSpec, by: Option<String>) -> Result<RateLimit, RateLimitError> {
-    if Context::current().is_none() {
-        return Err(RateLimitError::unavailable(laravel::Error::msg(
-            "a rate-limited request needs a running application",
-        )));
-    }
-    let api = laravel::resolve::<dyn RateLimitsApi>()
+    let api = package_toolkit_for_rust_laravel::app::resolve::<dyn RateLimitsApi>()
         .await
         .map_err(RateLimitError::unavailable)?;
     api.resolve(limit, by)

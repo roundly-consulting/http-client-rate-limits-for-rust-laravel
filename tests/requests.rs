@@ -288,3 +288,15 @@ async fn a_rate_limit_works_without_an_application() {
     assert!(limit.too_many_attempts().await.unwrap());
     assert_eq!(limit.available_in().await.unwrap(), Duration::from_secs(1));
 }
+
+#[tokio::test]
+async fn outside_an_application_the_api_is_an_error_not_a_panic() {
+    let error = http_client_rate_limits_for_rust_laravel::rate_limits()
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("resolved"));
+    assert!(
+        error.to_string().contains("needs a running Laravel Rust application"),
+        "{error}"
+    );
+}

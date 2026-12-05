@@ -33,6 +33,17 @@ Requires Rust 1.99 and Laravel Rust 0.2.
 cargo add http-client-rate-limits-for-rust-laravel
 ```
 
+The Redis store is the crate's `redis` feature, set in `Cargo.toml`:
+
+```toml
+[dependencies]
+http-client-rate-limits-for-rust-laravel = { version = "0.1", features = ["redis"] }
+```
+
+The crate's `sqlite`, `postgres` and `mysql` features are for its standalone builds, tests and
+docs.rs only: your app's own `laravel-rust` driver feature (`database-postgres`, `database-mysql`
+or `database-sqlite`) completes the build.
+
 ## Usage
 
 Register the provider, then put requests under a limit:

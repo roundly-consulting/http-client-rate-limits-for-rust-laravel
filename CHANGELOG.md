@@ -13,6 +13,14 @@ All notable changes to `http-client-rate-limits-for-rust-laravel` are documented
   the HTTP client; in-memory, cache, Redis (`redis` feature) and database stores, each atomic and failing closed;
   the PHP twin's events, profiles, settings, tables, Redis keys and scripts (pinned by golden fixtures);
   `RateLimitsFake`; the `handles_rate_limit_release` job middleware.
+- `async_trait`, `RetryAfter` and the enum `Helpers` are re-exported at the crate root, so hosts add no
+  other crate for a store of their own, `retry_after()` or `Timespan::label()`.
+- CI runs the doctests (`cargo test --doc`), which `llvm-cov` skips.
+
+### Changed
+
+- `rate_limits()` resolves through the toolkit's `app::resolve`: outside a running application it
+  returns `NoApplication`, never a panic.
 
 ### Fixed
 
