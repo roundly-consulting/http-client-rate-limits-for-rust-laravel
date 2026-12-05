@@ -30,6 +30,7 @@ fn with_profiles() -> Application {
 
 #[laravel::test(app = with_profiles)]
 async fn requests_wait_for_their_slot(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
     let fake = RateLimitsFake::install(&app);
     let http = client::fake();
 
@@ -95,6 +96,7 @@ async fn rate_limit_by_rekeys_a_copy(app: Application) -> laravel::Result<()> {
 
 #[laravel::test(app = with_profiles)]
 async fn a_max_wait_refuses_before_sending(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
     let _fake = RateLimitsFake::install(&app);
     let http = client::fake();
     let limit = rate_limits()
@@ -129,6 +131,7 @@ async fn a_zero_budget_never_sends(app: Application) -> laravel::Result<()> {
 
 #[laravel::test(app = with_profiles)]
 async fn an_adaptive_limit_obeys_retry_after(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
     let fake = RateLimitsFake::install(&app);
     let http = client::fake().with(
         "api.github.com/*",
@@ -142,11 +145,11 @@ async fn an_adaptive_limit_obeys_retry_after(app: Application) -> laravel::Resul
     client::get("https://api.github.com/1").rate_limit("github").await?;
     let penalty = fake.memory_store().penalized_until("github").await.unwrap().unwrap();
     let now = laravel::now().timestamp().as_millisecond();
-    assert!((29_000..=30_000).contains(&(penalty - now)), "{}", penalty - now);
+    assert_eq!(penalty - now, 30_000);
 
     client::get("https://api.github.com/2").rate_limit("github").await?;
     fake.assert_deferred(Some("github"));
-    assert!(fake.recording_deferrer().defers()[0] >= 29_000);
+    assert_eq!(fake.recording_deferrer().defers(), vec![30_000]);
 
     // A status error carries the response, so it adapts as well.
     let error = client::get("https://api.github.com/3")

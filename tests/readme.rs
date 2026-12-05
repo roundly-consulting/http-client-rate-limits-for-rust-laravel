@@ -10,6 +10,7 @@ use laravel::testing::prelude::*;
 
 #[laravel::test(app = common::create)]
 async fn the_readme_example_works(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
     let fake = RateLimitsFake::install(&app);
     let http = client::fake();
 

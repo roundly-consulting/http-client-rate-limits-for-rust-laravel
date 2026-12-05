@@ -52,6 +52,7 @@ impl CallApiUnguarded {
 
 #[laravel::test(app = common::create)]
 async fn a_limited_job_is_released_instead_of_waiting(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
     app.job(CallApi { calls: 1 }).await.assert_succeeded();
     app.job(CallApi { calls: 1 }).await.assert_released_after(60.seconds());
     app.job(CallApiUnguarded).await.assert_failed_with::<RateLimitError>();
@@ -135,6 +136,7 @@ async fn the_manager_builds_every_shape(app: Application) -> laravel::Result<()>
 
 #[laravel::test(app = common::create)]
 async fn the_fake_records_and_asserts(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
     let fake = RateLimitsFake::install(&app);
     fake.assert_nothing_allowed()
         .assert_nothing_deferred()
