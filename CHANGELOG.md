@@ -13,3 +13,8 @@ All notable changes to `http-client-rate-limits-for-rust-laravel` are documented
   the HTTP client; in-memory, cache, Redis (`redis` feature) and database stores, each atomic and failing closed;
   the PHP twin's events, profiles, settings, tables, Redis keys and scripts (pinned by golden fixtures);
   `RateLimitsFake`; the `handles_rate_limit_release` job middleware.
+
+### Fixed
+
+- `DatabaseStore::penalize_until` no longer loses a penalty when a concurrent sweep deletes the
+  owner row between its statements (fixed in the PHP twin too).

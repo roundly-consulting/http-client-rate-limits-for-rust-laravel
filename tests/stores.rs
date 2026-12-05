@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use futures_util::future::join_all;
 use http_client_rate_limits_for_rust_laravel::{
-    CacheStore, DatabaseStore, InMemoryStore, Limit, RateLimitError, RateLimitHit, RateLimitOwner, Store,
+    CacheStore, DatabaseStore, HttpClientRateLimitsServiceProvider, InMemoryStore, Limit, RateLimitError, RateLimitHit,
+    RateLimitOwner, Store,
 };
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
@@ -212,5 +213,82 @@ async fn the_factories_build_php_rows(app: Application) -> laravel::Result<()> {
         .await?;
     assert_eq!((owner.owner.as_str(), owner.penalized_until), ("api", Some(9)));
     assert_eq!(DatabaseStore::default().penalized_until("api").await.unwrap(), Some(9));
+    Ok(())
+}
+
+/// Deletes `owner`'s row from the SQLite file at `path` on a connection of its own, the way a
+/// sweep from another request would.
+fn sweep_from_another_request(path: &std::path::Path, owner: &'static str) {
+    let url = format!("sqlite://{}", path.display());
+    std::thread::spawn(move || {
+        use laravel::db::sqlx::{Connection, Executor, SqliteConnection};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut connection = SqliteConnection::connect(&url).await.unwrap();
+            let sql = format!("DELETE FROM http_client_rate_limit_owners WHERE owner = '{owner}'");
+            connection.execute(laravel::db::sqlx::AssertSqlSafe(sql)).await.unwrap();
+        });
+    })
+    .join()
+    .unwrap();
+}
+
+/// The application without the per-test transaction, so another connection sees the rows.
+fn create_committing() -> Application {
+    testing_for_rust_laravel::app::configure(common::DIR, HttpClientRateLimitsServiceProvider)
+        .with_envs([("DB_CONNECTION", "sqlite"), ("DATABASE_URL", "sqlite::memory:")])
+        .create()
+}
+
+// A3: a sweep that deletes the owner row between the penalty's statements doesn't lose it.
+#[laravel::test(app = create_committing)]
+async fn a_concurrent_sweep_never_loses_a_penalty(app: Application) -> laravel::Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let _ = &app;
+    let file = std::env::temp_dir().join(format!("rate-limits-sweep-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    laravel::resolve::<laravel::db::DatabaseManager>()
+        .await?
+        .add_connection(
+            "sweep",
+            laravel::config::database::ConnectionConfig::new(format!("sqlite://{}?mode=rwc", file.display())),
+        );
+    let connection = db::connection("sweep")?;
+    connection
+        .schema()
+        .create("http_client_rate_limit_owners", |table| {
+            table.id();
+            table.string("owner").unique();
+            table.big_integer("penalized_until").unsigned().nullable();
+            table.big_integer("touched_at").unsigned().default("0").index();
+            table.timestamps();
+            table.soft_deletes();
+        })
+        .await?;
+    // An idle row the sweep may delete: untouched for ages, no penalty.
+    connection
+        .table("http_client_rate_limit_owners")
+        .insert(db::values! { owner: "stale", touched_at: 1_i64 })
+        .await?;
+    let swept = Arc::new(AtomicBool::new(false));
+    let path = file.clone();
+    let once = Arc::clone(&swept);
+    connection.before_executing(move |query| {
+        let penalty_write = query.sql.to_lowercase().starts_with("update") && query.sql.contains("penalized_until");
+        if penalty_write && !once.swap(true, Ordering::SeqCst) {
+            sweep_from_another_request(&path, "stale");
+        }
+        Ok(())
+    });
+
+    let store = DatabaseStore::new(Some("sweep".into()));
+    store.penalize_until("stale", 9_000).await.unwrap();
+    assert!(swept.load(Ordering::SeqCst), "the sweep ran between the statements");
+    assert_eq!(store.penalized_until("stale").await.unwrap(), Some(9_000));
+    let _ = std::fs::remove_file(&file);
     Ok(())
 }

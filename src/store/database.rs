@@ -12,6 +12,9 @@ use crate::{AttemptResult, Limit, RateLimitError, Store, windows};
 const HITS: &str = "http_client_rate_limits";
 const OWNERS: &str = "http_client_rate_limit_owners";
 
+/// How often a penalty write re-creates an owner row a concurrent sweep deleted.
+const PENALTY_ATTEMPTS: usize = 3;
+
 /// Retries when the engine picks this transaction as a deadlock victim.
 const TRANSACTION_ATTEMPTS: u32 = 3;
 
@@ -127,6 +130,48 @@ impl DatabaseStore {
                 updated_at: now,
             })
             .await?;
+        Ok(())
+    }
+
+    /// Records the penalty so a concurrent sweep can't drop it: a new row is created holding it
+    /// (a penalised row is never swept), and an existing row gets one conditional UPDATE, which
+    /// keeps the later penalty without a read-modify-write race. When a sweep deletes the row
+    /// between the two statements, the UPDATE matches nothing and the insert runs again.
+    async fn write_penalty(&self, owner: &str, timestamp: i64) -> laravel::Result<()> {
+        let column = Self::column(owner);
+        for _ in 0..PENALTY_ATTEMPTS {
+            let now = laravel_now();
+            let inserted = self
+                .table(OWNERS)
+                .insert_or_ignore(values! {
+                    owner: column.clone(),
+                    penalized_until: timestamp,
+                    touched_at: 0_i64,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await?;
+            if inserted > 0 {
+                return Ok(());
+            }
+            let updated = self
+                .table(OWNERS)
+                .filter(col("owner").eq(column.clone()))
+                .filter(col("penalized_until").is_null() | col("penalized_until").lt(timestamp))
+                .update(values! { penalized_until: timestamp, updated_at: laravel_now() })
+                .await?;
+            let held = updated > 0
+                || self
+                    .table(OWNERS)
+                    .filter(col("owner").eq(column.clone()))
+                    .filter(col("penalized_until").ge(timestamp))
+                    .exists()
+                    .await?;
+            if held {
+                return Ok(());
+            }
+        }
+        // Swept again and again: only a penalty already in the past can be, so nothing is lost.
         Ok(())
     }
 
@@ -258,15 +303,9 @@ impl Store for DatabaseStore {
 
     async fn penalize_until(&self, owner: &str, timestamp: i64) -> Result<(), RateLimitError> {
         self.connection().map_err(RateLimitError::store)?;
-        self.ensure_owner(owner, 0).await.map_err(RateLimitError::store)?;
-        // One conditional UPDATE keeps the later penalty without a read-modify-write race.
-        self.table(OWNERS)
-            .filter(col("owner").eq(Self::column(owner)))
-            .filter(col("penalized_until").is_null() | col("penalized_until").lt(timestamp))
-            .update(values! { penalized_until: timestamp, updated_at: laravel_now() })
+        self.write_penalty(owner, timestamp)
             .await
-            .map_err(RateLimitError::store)?;
-        Ok(())
+            .map_err(RateLimitError::store)
     }
 
     async fn penalized_until(&self, owner: &str) -> Result<Option<i64>, RateLimitError> {
