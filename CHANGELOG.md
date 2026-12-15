@@ -35,3 +35,5 @@ All notable changes to `http-client-rate-limits-for-rust-laravel` are documented
   an earlier lock can't lapse while a later one is awaited (fixed in the PHP twin too).
 - `RateLimitError::RateLimitExceeded` gains `retry_in_ms`, the next delay alone; `retry_after()`
   returns it instead of the whole wait so far. The message still names the whole wait.
+- The PHP twin now sorts limit keys as strings, so both twins lock numeric-looking keys (`9`,
+  `10`) in the same order; pinned by the `keys.json` golden.

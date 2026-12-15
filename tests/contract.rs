@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use http::{HeaderMap, HeaderName, HeaderValue};
 use http_client_rate_limits_for_rust_laravel::{
-    DatabaseStore, FixedRandomizer, InMemoryStore, RETENTION_MS, RateLimit, RateLimitError, RateLimitEvent,
-    RecordingDeferrer, Store, Timespan, retry_after,
+    DatabaseStore, FixedRandomizer, InMemoryStore, Limit, RETENTION_MS, RateLimit, RateLimitError, RateLimitEvent,
+    RecordingDeferrer, Store, Timespan, retry_after, windows,
 };
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -203,6 +203,15 @@ fn the_keys_match_the_php_twin() {
     );
     assert_eq!(golden["retention_ms"], json!(RETENTION_MS));
 
+    // Both twins take locks in the same (byte) order, numeric-looking keys included.
+    let limits: Vec<Limit> = golden["sorted"]["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|key| Limit::per_second(1).by(key.as_str().unwrap()))
+        .collect();
+    assert_eq!(json!(windows::owner_keys(&limits)), golden["sorted"]["owner_keys"]);
+    assert_eq!(json!(windows::store_keys(&limits)), golden["sorted"]["store_keys"]);
 }
 
 #[test]
