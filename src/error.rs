@@ -49,10 +49,14 @@ pub enum RateLimitError {
     RateLimitExceeded {
         /// The key of the window that forced the wait.
         key: String,
-        /// The whole wait it would take, in milliseconds.
+        /// The whole wait it would take, in milliseconds (what was already waited plus the next
+        /// delay).
         delay_ms: i64,
         /// The ceiling, in milliseconds.
         max_wait_ms: i64,
+        /// How long until the window has room, in milliseconds: the next delay alone, which
+        /// [`RetryAfter::retry_after`] returns.
+        retry_in_ms: i64,
     },
     /// The queued job was handed back to the queue instead of waiting (`releasing_job()`). The
     /// `handles_rate_limit_release` job middleware turns this into a release.
@@ -101,8 +105,8 @@ impl RateLimitError {
 impl RetryAfter for RateLimitError {
     fn retry_after(&self) -> Option<Duration> {
         match self {
-            Self::RateLimitExceeded { delay_ms, .. } => {
-                Some(Duration::from_millis(u64::try_from(*delay_ms).unwrap_or(0)))
+            Self::RateLimitExceeded { retry_in_ms, .. } => {
+                Some(Duration::from_millis(u64::try_from(*retry_in_ms).unwrap_or(0)))
             }
             Self::JobReleased { delay_seconds, .. } => Some(Duration::from_secs(*delay_seconds)),
             _ => None,

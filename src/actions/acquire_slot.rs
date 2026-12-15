@@ -26,7 +26,7 @@ impl AcquireSlot {
             let window = attempt.limit.unwrap_or_else(|| rate_limit.limit().clone());
             // A store that refuses without a wait would spin; step on by at least 1ms.
             let delay = rate_limit.apply_jitter(attempt.delay_ms.max(1));
-            guard_max_wait(rate_limit, window.key(), waited.saturating_add(delay))?;
+            guard_max_wait(rate_limit, window.key(), waited, delay)?;
             rate_limit
                 .emit(RateLimitEvent::Deferred(RequestDeferred {
                     key: window.key().to_owned(),
@@ -59,14 +59,17 @@ impl AcquireSlot {
     }
 }
 
-/// Refuse a whole wait of `delay` ms past the tightest max wait of any window.
-fn guard_max_wait(rate_limit: &RateLimit, key: &str, delay: i64) -> Result<(), RateLimitError> {
+/// Refuse a whole wait (`waited` ms so far plus the next `delay`) past the tightest max wait of
+/// any window.
+fn guard_max_wait(rate_limit: &RateLimit, key: &str, waited: i64, delay: i64) -> Result<(), RateLimitError> {
     let ceiling = rate_limit.limits().iter().filter_map(Limit::max_wait_ms).min();
+    let total = waited.saturating_add(delay);
     match ceiling {
-        Some(max_wait_ms) if delay > max_wait_ms => Err(RateLimitError::RateLimitExceeded {
+        Some(max_wait_ms) if total > max_wait_ms => Err(RateLimitError::RateLimitExceeded {
             key: key.to_owned(),
-            delay_ms: delay,
+            delay_ms: total,
             max_wait_ms,
+            retry_in_ms: delay,
         }),
         _ => Ok(()),
     }

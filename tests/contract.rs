@@ -86,6 +86,7 @@ async fn the_limiter_matches_the_php_twin() {
                         ref key,
                         delay_ms,
                         max_wait_ms,
+                        ..
                     }) => {
                         let message = limiter_error_message(key, delay_ms, max_wait_ms);
                         (
@@ -130,6 +131,7 @@ fn limiter_error_message(key: &str, delay_ms: i64, max_wait_ms: i64) -> String {
         key: key.to_owned(),
         delay_ms,
         max_wait_ms,
+        retry_in_ms: 0,
     }
     .to_string()
 }
@@ -200,6 +202,7 @@ fn the_keys_match_the_php_twin() {
         golden["cache"]["lock"].as_str().unwrap()
     );
     assert_eq!(golden["retention_ms"], json!(RETENTION_MS));
+
 }
 
 #[test]

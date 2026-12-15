@@ -127,3 +127,56 @@ async fn a_failing_sweep_keeps_the_attempt_allowed(app: Application) -> laravel:
     assert_eq!(store.hits("plain").await.unwrap(), vec![later]);
     Ok(())
 }
+
+/// A deferrer whose wait lets a competing worker take the slot it was waiting for.
+#[derive(Debug)]
+struct Competing {
+    clock: RecordingDeferrer,
+    store: Arc<dyn Store>,
+}
+
+#[async_trait]
+impl Deferrer for Competing {
+    fn timestamp(&self) -> i64 {
+        self.clock.timestamp()
+    }
+
+    async fn defer(&self, delay_ms: i64, key: &str) -> Result<(), RateLimitError> {
+        self.clock.defer(delay_ms, key).await?;
+        self.store.hit(&format!("{key}:second"), self.clock.timestamp()).await
+    }
+}
+
+// F4: `retry_after()` is how long until the slot frees, not the whole wait so far.
+#[tokio::test]
+async fn retry_after_is_the_current_delay_not_the_total_wait() {
+    let store: Arc<dyn Store> = Arc::new(InMemoryStore::default());
+    store.hit("api:second", 1_000).await.unwrap();
+    let limit = RateLimit::new(
+        Limit::per_second(1).by("api").max_wait(Duration::from_millis(1_500)),
+        Arc::clone(&store),
+        Arc::new(Competing {
+            clock: RecordingDeferrer::starting_at(1_000),
+            store: Arc::clone(&store),
+        }),
+    );
+
+    let error = limit.handle(async {}).await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            RateLimitError::RateLimitExceeded {
+                delay_ms: 2_000,
+                max_wait_ms: 1_500,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Rate limit for [api] would defer for 2000ms, exceeding the max wait of 1500ms."
+    );
+    assert_eq!(limit.available_in_ms().await.unwrap(), 1_000);
+    assert_eq!(error.retry_after(), Some(Duration::from_millis(1_000)));
+}

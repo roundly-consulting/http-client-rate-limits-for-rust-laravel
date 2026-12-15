@@ -33,3 +33,5 @@ All notable changes to `http-client-rate-limits-for-rust-laravel` are documented
   returned, so a slot already taken is never refused (fixed in the PHP twin too).
 - `CacheStore`: each window lock is held for `lock_for` once per key plus once for the work, so
   an earlier lock can't lapse while a later one is awaited (fixed in the PHP twin too).
+- `RateLimitError::RateLimitExceeded` gains `retry_in_ms`, the next delay alone; `retry_after()`
+  returns it instead of the whole wait so far. The message still names the whole wait.
