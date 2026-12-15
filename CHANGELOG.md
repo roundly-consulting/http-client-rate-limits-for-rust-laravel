@@ -37,3 +37,5 @@ All notable changes to `http-client-rate-limits-for-rust-laravel` are documented
   returns it instead of the whole wait so far. The message still names the whole wait.
 - The PHP twin now sorts limit keys as strings, so both twins lock numeric-looking keys (`9`,
   `10`) in the same order; pinned by the `keys.json` golden.
+- README: the usage example now creates the application in `src/app.rs` and runs the requests in
+  a handler, with every import, and `tests/readme.rs` runs it as written.

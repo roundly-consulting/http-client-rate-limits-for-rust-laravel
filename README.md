@@ -46,39 +46,57 @@ or `database-sqlite`) completes the build.
 
 ## Usage
 
-Register the provider, then put requests under a limit:
+Register the provider in `src/app.rs`:
+
+```rust
+use http_client_rate_limits_for_rust_laravel::HttpClientRateLimitsServiceProvider;
+use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure().with_providers(|providers| {
+        providers.add(HttpClientRateLimitsServiceProvider);
+    })
+}
+```
+
+Then put requests under a limit, in any handler, job or command:
 
 ```rust
 use std::time::Duration;
-use http_client_rate_limits_for_rust_laravel::{
-    HttpClientRateLimitsServiceProvider, Limit, RateLimitRequest, rate_limits,
-};
+use http_client_rate_limits_for_rust_laravel::{Limit, RateLimitRequest, rate_limits};
 use laravel::http::client;
 
-Application::configure().with_providers(|providers| {
-    providers.add(HttpClientRateLimitsServiceProvider);
-});
+pub async fn sync_repos() -> laravel::Result<()> {
+    // 60 requests a minute; the 61st waits for its slot.
+    client::get("https://api.github.com/user").rate_limit(60).await?;
 
-// 60 requests a minute; the 61st waits for its slot.
-let user = client::get("https://api.github.com/user").rate_limit(60).await?;
-
-// A reusable limit: 10 a second and 1000 an hour per account, never waiting over 5 seconds,
-// backing off when GitHub sends Retry-After or X-RateLimit-Remaining: 0.
-let github = rate_limits()
-    .await?
-    .make(Limit::per_second(10).by("acct-1"))
-    .alongside(Limit::per_hour(1000).by("acct-1"))
-    .max_wait(Duration::from_secs(5))
-    .adaptive(true);
-let repos = github.send(client::get("https://api.github.com/user/repos")).await?;
+    // A reusable limit: 10 a second and 1000 an hour per account, never waiting over 5 seconds,
+    // backing off when GitHub sends Retry-After or X-RateLimit-Remaining: 0.
+    let github = rate_limits()
+        .await?
+        .make(Limit::per_second(10).by("acct-1"))
+        .alongside(Limit::per_hour(1000).by("acct-1"))
+        .max_wait(Duration::from_secs(5))
+        .adaptive(true);
+    github.send(client::get("https://api.github.com/user/repos")).await?;
+    Ok(())
+}
 ```
 
 Tests swap in the fake, which records waits instead of sleeping:
 
 ```rust
-let fake = RateLimitsFake::install(&app);
-// … run the code under test …
-fake.assert_deferred(Some("acct-1")).assert_allowed(None);
+use http_client_rate_limits_for_rust_laravel::RateLimitsFake;
+use laravel::testing::prelude::*;
+
+#[laravel::test(app = app::testing::create)]
+async fn repos_sync_within_the_limit(app: Application) -> laravel::Result<()> {
+    let fake = RateLimitsFake::install(&app);
+    sync_repos().await?;
+    fake.assert_allowed(Some("acct-1"));
+    Ok(())
+}
 ```
 
 <!-- roundly-docs:start -->
