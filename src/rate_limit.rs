@@ -243,17 +243,18 @@ impl RateLimit {
     ///
     /// # Errors
     ///
-    /// As [`handle`](Self::handle), plus [`RateLimitError::Http`] when the request fails.
+    /// As [`handle`](Self::handle), plus [`RateLimitError::Http`] when the request fails. A
+    /// backoff the store can't record after sending is reported, not returned.
     pub async fn send(&self, request: PendingRequest) -> Result<Response, RateLimitError> {
         AcquireSlot.execute(self).await?;
         match request.send().await {
             Ok(response) => {
-                self.adapt_when_adaptive(response.headers()).await?;
+                self.adapt_after_sending(response.headers()).await;
                 Ok(response)
             }
             Err(error) => {
                 if let Some(response) = error.response() {
-                    self.adapt_when_adaptive(response.headers()).await?;
+                    self.adapt_after_sending(response.headers()).await;
                 }
                 Err(error.into())
             }
@@ -269,12 +270,12 @@ impl RateLimit {
         AcquireSlot.execute(self).await?;
         match request.stream().await {
             Ok(response) => {
-                self.adapt_when_adaptive(response.headers()).await?;
+                self.adapt_after_sending(response.headers()).await;
                 Ok(response)
             }
             Err(error) => {
                 if let Some(response) = error.response() {
-                    self.adapt_when_adaptive(response.headers()).await?;
+                    self.adapt_after_sending(response.headers()).await;
                 }
                 Err(error.into())
             }
@@ -290,6 +291,15 @@ impl RateLimit {
     /// [`RateLimitError::Store`] when the penalty can't be recorded.
     pub async fn adapt(&self, headers: &HeaderMap) -> Result<(), RateLimitError> {
         self.adapt_when_adaptive(headers).await
+    }
+
+    /// Adapts after the request went out. A store that can't record the backoff is reported,
+    /// never returned: the response (or HTTP error) of a request the server already took must
+    /// reach the caller, or it retries a non-idempotent request.
+    async fn adapt_after_sending(&self, headers: &HeaderMap) {
+        if let Err(error) = self.adapt_when_adaptive(headers).await {
+            laravel::report(error);
+        }
     }
 
     async fn adapt_when_adaptive(&self, headers: &HeaderMap) -> Result<(), RateLimitError> {

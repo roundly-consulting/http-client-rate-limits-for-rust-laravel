@@ -26,3 +26,6 @@ All notable changes to `http-client-rate-limits-for-rust-laravel` are documented
 
 - `DatabaseStore::penalize_until` no longer loses a penalty when a concurrent sweep deletes the
   owner row between its statements (fixed in the PHP twin too).
+- An adaptive limit no longer replaces a sent request's response (or its HTTP error) with
+  `RateLimitError::Store` when the server's backoff can't be recorded; the failure is reported
+  instead, so callers don't retry a request the server took (fixed in the PHP twin too).
