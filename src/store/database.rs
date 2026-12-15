@@ -206,6 +206,14 @@ impl DatabaseStore {
 
     /// Drop hits (of any owner) older than the largest window, and owner rows nothing has used
     /// for as long and whose penalty has passed, so both tables stay bounded.
+    /// Sweeps, reporting a failure instead of returning it: the hit is already committed, so
+    /// the slot is taken and the caller must hear it was allowed (as in PHP).
+    async fn sweep_quietly(&self, timestamp: i64) {
+        if let Err(error) = self.sweep(timestamp).await {
+            laravel::report(error);
+        }
+    }
+
     async fn sweep(&self, timestamp: i64) -> laravel::Result<()> {
         let oldest = timestamp.saturating_sub(RETENTION_MS);
         self.table(HITS).filter(col("hit_at").lt(oldest)).delete().await?;
@@ -274,7 +282,7 @@ impl Store for DatabaseStore {
         if result.allowed {
             // Outside the transaction: the sweep touches other keys' rows and must never wait on
             // a lock while holding ours.
-            self.sweep(timestamp).await.map_err(RateLimitError::store)?;
+            self.sweep_quietly(timestamp).await;
         }
         Ok(result)
     }
@@ -282,7 +290,8 @@ impl Store for DatabaseStore {
     async fn hit(&self, owner: &str, timestamp: i64) -> Result<(), RateLimitError> {
         self.connection().map_err(RateLimitError::store)?;
         self.insert_hit(owner, timestamp).await.map_err(RateLimitError::store)?;
-        self.sweep(timestamp).await.map_err(RateLimitError::store)
+        self.sweep_quietly(timestamp).await;
+        Ok(())
     }
 
     async fn hits(&self, owner: &str) -> Result<Vec<i64>, RateLimitError> {

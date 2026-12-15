@@ -29,3 +29,5 @@ All notable changes to `http-client-rate-limits-for-rust-laravel` are documented
 - An adaptive limit no longer replaces a sent request's response (or its HTTP error) with
   `RateLimitError::Store` when the server's backoff can't be recorded; the failure is reported
   instead, so callers don't retry a request the server took (fixed in the PHP twin too).
+- `DatabaseStore`: a failing sweep after a committed attempt or hit is reported instead of
+  returned, so a slot already taken is never refused (fixed in the PHP twin too).

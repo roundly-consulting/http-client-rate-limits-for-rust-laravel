@@ -91,3 +91,39 @@ async fn a_failed_backoff_write_keeps_the_http_error(app: Application) -> larave
     assert!(matches!(error, RateLimitError::Http(_)), "{error:?}");
     Ok(())
 }
+
+// F2: the sweep after a committed attempt is best effort, so a failing sweep never turns a
+// consumed slot into a refusal.
+#[laravel::test(app = common::create)]
+async fn a_failing_sweep_keeps_the_attempt_allowed(app: Application) -> laravel::Result<()> {
+    let _ = &app;
+    if !matches!(db::default_connection()?.driver(), db::Driver::Sqlite) {
+        return Ok(());
+    }
+    let store = DatabaseStore::default();
+    assert!(
+        store
+            .attempt(&[Limit::per_second(5).by("old")], 1_000)
+            .await
+            .unwrap()
+            .allowed
+    );
+    db::default_connection()?
+        .query(db::sqlx::AssertSqlSafe(
+            "CREATE TRIGGER no_sweep BEFORE DELETE ON http_client_rate_limits \
+             BEGIN SELECT RAISE(ABORT, 'locked'); END"
+                .to_owned(),
+        ))
+        .unprepared()
+        .await?;
+
+    let later = 1_000 + http_client_rate_limits_for_rust_laravel::RETENTION_MS + 1;
+    let result = store.attempt(&[Limit::per_second(5).by("new")], later).await;
+    assert!(result.as_ref().is_ok_and(|result| result.allowed), "{result:?}");
+    assert_eq!(store.hits("new:second").await.unwrap(), vec![later]);
+
+    let hit = store.hit("plain", later).await;
+    assert!(hit.is_ok(), "{hit:?}");
+    assert_eq!(store.hits("plain").await.unwrap(), vec![later]);
+    Ok(())
+}
