@@ -31,3 +31,5 @@ All notable changes to `http-client-rate-limits-for-rust-laravel` are documented
   instead, so callers don't retry a request the server took (fixed in the PHP twin too).
 - `DatabaseStore`: a failing sweep after a committed attempt or hit is reported instead of
   returned, so a slot already taken is never refused (fixed in the PHP twin too).
+- `CacheStore`: each window lock is held for `lock_for` once per key plus once for the work, so
+  an earlier lock can't lapse while a later one is awaited (fixed in the PHP twin too).

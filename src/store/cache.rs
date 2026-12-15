@@ -20,9 +20,9 @@ type Boxed<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>
 ///
 /// Every read-modify-write, and [`attempt`](Store::attempt)'s whole check-then-record, runs under
 /// the cache's atomic locks: one lock per window key (`{prefix}:{owner}:lock`), taken one by one
-/// in sorted order so two writers locking overlapping sets can never deadlock. A lock is held at
-/// most 5 seconds and waited for at most 5 seconds; a lock not free in time fails the request
-/// with [`RateLimitError::Store`]. Values are kept as JSON under `{prefix}:{owner}` and
+/// in sorted order so two writers locking overlapping sets can never deadlock. Each lock is waited
+/// for at most 5 seconds (a lock not free in time fails the request with
+/// [`RateLimitError::Store`]) and held at most 5 seconds per key in the set, plus 5 for the work. Values are kept as JSON under `{prefix}:{owner}` and
 /// `{prefix}:{owner}:penalty`, the PHP twin's keys.
 #[derive(Debug, Clone)]
 pub struct CacheStore {
@@ -47,7 +47,8 @@ impl CacheStore {
         }
     }
 
-    /// How long a window lock is held at most, and waited for at most (5 seconds by default).
+    /// How long each window lock is waited for at most (5 seconds by default). A lock is held at
+    /// most this long per key in the set, plus once more for the work.
     #[must_use]
     pub fn lock_for(mut self, wait: Duration) -> Self {
         self.lock_for = wait;
@@ -78,6 +79,13 @@ impl CacheStore {
         .map_err(RateLimitError::store)
     }
 
+    /// How long each lock of a set of `keys` locks is held at most: past every later key's wait
+    /// (up to `lock_for` each) and the body, so no lock lapses while it is still needed.
+    fn lock_ttl(&self, keys: usize) -> Duration {
+        self.lock_for
+            .saturating_mul(u32::try_from(keys.saturating_add(1)).unwrap_or(u32::MAX))
+    }
+
     /// Runs `body` holding the lock of every key, taken one by one in the given (sorted) order.
     fn locked<'a, T: Send + 'a>(
         &'a self,
@@ -85,13 +93,23 @@ impl CacheStore {
         keys: &'a [String],
         body: impl FnOnce() -> Boxed<'a, T> + Send + 'a,
     ) -> Boxed<'a, T> {
+        self.locked_for(repository, keys, self.lock_ttl(keys.len()), body)
+    }
+
+    fn locked_for<'a, T: Send + 'a>(
+        &'a self,
+        repository: &'a Repository,
+        keys: &'a [String],
+        ttl: Duration,
+        body: impl FnOnce() -> Boxed<'a, T> + Send + 'a,
+    ) -> Boxed<'a, T> {
         Box::pin(async move {
             match keys.split_first() {
                 None => body().await,
                 Some((first, rest)) => {
-                    let lock = repository.lock(&format!("{first}:lock"), self.lock_for);
+                    let lock = repository.lock(&format!("{first}:lock"), ttl);
                     lock.block(self.lock_for)
-                        .get(|| self.locked(repository, rest, body))
+                        .get(|| self.locked_for(repository, rest, ttl, body))
                         .await
                 }
             }
@@ -246,5 +264,19 @@ impl Store for CacheStore {
         read_penalty(&self.repository()?, &self.penalty_key(owner))
             .await
             .map_err(RateLimitError::store)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_outlives_every_wait_behind_it() {
+        let store = CacheStore::default().lock_for(Duration::from_secs(2));
+        for keys in 1..=4_u32 {
+            // Each later key may be waited for up to `lock_for`, then the body runs.
+            assert!(store.lock_ttl(keys as usize) > store.lock_for * keys, "{keys} keys");
+        }
     }
 }
