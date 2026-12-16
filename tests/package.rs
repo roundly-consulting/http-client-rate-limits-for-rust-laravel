@@ -5,7 +5,7 @@ const DIR: &str = env!("CARGO_MANIFEST_DIR");
 #[test]
 fn runtime_dependencies_follow_the_policy() {
     // `async-trait` through the toolkit (D9); `rsa` comes with crypto (D10).
-    testing_for_rust_laravel::deps::assert_runtime_deps_allowed(DIR, &["async-trait", "rsa"]);
+    testing_for_rust_laravel::deps::assert_runtime_deps_allowed(DIR, &["async-trait", "rsa", "p384", "p521"]);
 }
 
 #[test]
