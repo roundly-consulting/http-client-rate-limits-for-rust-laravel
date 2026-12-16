@@ -216,20 +216,22 @@ async fn the_factories_build_php_rows(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Deletes `owner`'s row from the SQLite file at `path` on a connection of its own, the way a
-/// sweep from another request would.
-fn sweep_from_another_request(path: &std::path::Path, owner: &'static str) {
-    let url = format!("sqlite://{}", path.display());
+/// Deletes `owner`'s row on `sweeper`, a connection of its own to the same SQLite file, from
+/// another thread, the way a sweep from another request would.
+fn sweep_from_another_request(sweeper: db::Connection, owner: &'static str) {
     std::thread::spawn(move || {
-        use laravel::db::sqlx::{Connection, Executor, SqliteConnection};
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
         runtime.block_on(async {
-            let mut connection = SqliteConnection::connect(&url).await.unwrap();
-            let sql = format!("DELETE FROM http_client_rate_limit_owners WHERE owner = '{owner}'");
-            connection.execute(laravel::db::sqlx::AssertSqlSafe(sql)).await.unwrap();
+            db::query!(
+                sweeper,
+                "DELETE FROM http_client_rate_limit_owners WHERE owner = {owner}"
+            )
+            .delete()
+            .await
+            .unwrap();
         });
     })
     .join()
@@ -274,13 +276,15 @@ async fn a_concurrent_sweep_never_loses_a_penalty(app: Application) -> laravel::
         .table("http_client_rate_limit_owners")
         .insert(db::values! { owner: "stale", touched_at: 1_i64 })
         .await?;
+    let sweeper = laravel::resolve::<laravel::db::DatabaseManager>().await?.connect(
+        laravel::config::database::ConnectionConfig::new(format!("sqlite://{}", file.display())),
+    )?;
     let swept = Arc::new(AtomicBool::new(false));
-    let path = file.clone();
     let once = Arc::clone(&swept);
     connection.before_executing(move |query| {
         let penalty_write = query.sql.to_lowercase().starts_with("update") && query.sql.contains("penalized_until");
         if penalty_write && !once.swap(true, Ordering::SeqCst) {
-            sweep_from_another_request(&path, "stale");
+            sweep_from_another_request(sweeper.clone(), "stale");
         }
         Ok(())
     });

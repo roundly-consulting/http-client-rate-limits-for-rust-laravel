@@ -27,7 +27,7 @@ the cache, Redis or the database.
 
 ## Installation
 
-Requires Rust 1.99 and Laravel Rust 0.2.
+Requires Rust 1.99 and Laravel Rust 0.3.
 
 ```bash
 cargo add http-client-rate-limits-for-rust-laravel

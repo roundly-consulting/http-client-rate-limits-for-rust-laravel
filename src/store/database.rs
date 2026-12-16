@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crypto_for_rust_laravel::hash::{Digest, HashAlgorithm};
 use laravel::context::Context;
-use laravel::db::{self, AnyConnection, Builder, Driver, col, values};
+use laravel::db::{self, Builder, Connection, Driver, col, values};
 use laravel::time::Timestamp;
 use package_toolkit_for_rust_laravel::async_trait;
 
@@ -62,7 +62,7 @@ impl DatabaseStore {
         )
     }
 
-    fn connection(&self) -> laravel::Result<AnyConnection> {
+    fn connection(&self) -> laravel::Result<Connection> {
         if Context::current().is_none() {
             return Err(laravel::Error::msg("the database store needs a running application"));
         }

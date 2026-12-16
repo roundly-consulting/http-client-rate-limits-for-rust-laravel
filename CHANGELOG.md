@@ -19,6 +19,7 @@ All notable changes to `http-client-rate-limits-for-rust-laravel` are documented
 
 ### Changed
 
+- Builds on Laravel Rust 0.3 (`laravel-rust = "0.3"`); the migration takes 0.3's `Transaction`.
 - `rate_limits()` resolves through the toolkit's `app::resolve`: outside a running application it
   returns `NoApplication`, never a panic.
 

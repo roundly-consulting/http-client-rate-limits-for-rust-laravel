@@ -109,7 +109,7 @@ async fn a_failing_sweep_keeps_the_attempt_allowed(app: Application) -> laravel:
             .allowed
     );
     db::default_connection()?
-        .query(db::sqlx::AssertSqlSafe(
+        .query(db::AssertSqlSafe(
             "CREATE TRIGGER no_sweep BEFORE DELETE ON http_client_rate_limits \
              BEGIN SELECT RAISE(ABORT, 'locked'); END"
                 .to_owned(),

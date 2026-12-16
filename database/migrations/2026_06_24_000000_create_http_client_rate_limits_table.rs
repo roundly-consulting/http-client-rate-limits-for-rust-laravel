@@ -1,9 +1,9 @@
 //! The database store's two tables: one row per recorded request, and one row per limit key
 //! (the row an attempt locks, and the adaptive penalty).
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("http_client_rate_limits", |table| {
             table.id();
